@@ -251,7 +251,8 @@ void OscilloscopeWidget::resizeEvent(QResizeEvent *event)
     p.drawPixmap(0, 0, m_gridCache);
     p.end();
     m_firstFrame = true;
-    update();
+    // 立即重绘（不等定时器），避免新尺寸下短暂显示空白
+    onRenderTick();
 }
 
 // ==================== 内部 ====================
