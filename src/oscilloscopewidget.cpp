@@ -179,54 +179,62 @@ void OscilloscopeWidget::onRenderTick()
         maxNewCount = qMax(maxNewCount, newCounts[c]);
     }
 
-    if (maxNewCount < 2) return;
+    if (maxNewCount < 1) return;
 
     // ===== 2. 按时间比例计算新数据占用的像素宽度 =====
-    // pointsPerWindow = 整个X轴窗口对应的点数
     float pointsPerWindow = m_sampleRate * m_xRange;
     if (pointsPerWindow < 1.0f) pointsPerWindow = 1.0f;
 
-    // 新数据的时间占比 → 像素占比
     int newPixels = static_cast<int>(m_gridWidth * maxNewCount / pointsPerWindow);
-    newPixels = qBound(2, newPixels, m_gridWidth);
+    newPixels = qBound(1, newPixels, m_gridWidth);
 
-    // ===== 3. 只读取新数据并降采样到 newPixels 列 =====
+    // ===== 3. 读取新数据并降采样/点对点绘制 =====
     QVector<float> newData;
     QVector<QVector<QPointF>> sampledLines(m_channelCount);
 
     for (int c = 0; c < m_channelCount; ++c) {
-        if (newCounts[c] < 2) continue;
+        if (newCounts[c] < 1) continue;
         newData.resize(static_cast<int>(newCounts[c]));
         m_buffers[c]->readLatest(newData.data(), newCounts[c]);
 
-        // Min-Max 降采样到 newPixels 列
         QVector<QPointF> &out = sampledLines[c];
         int total = newData.size();
-        int step = qMax(1, total / newPixels);
-        out.reserve(newPixels * 2);
-
         const Channel &ch = m_channels[c];
         float valRange = ch.yMax - ch.yMin;
         if (qFuzzyIsNull(valRange)) valRange = 1.0f;
 
-        for (int px = 0; px < newPixels; ++px) {
-            int start = px * step;
-            int end = qMin(start + step, total);
-            if (start >= total) break;
-
-            float curMin = newData[start], curMax = newData[start];
-            for (int i = start + 1; i < end; ++i) {
-                float v = newData[i];
-                if (v < curMin) curMin = v;
-                if (v > curMax) curMax = v;
+        // 数据点多于像素 → Min-Max降采样；否则 → 逐点绘制
+        if (total > newPixels) {
+            // Min-Max 降采样
+            int step = qMax(1, total / newPixels);
+            out.reserve(newPixels * 2);
+            for (int px = 0; px < newPixels; ++px) {
+                int start = px * step, end = qMin(start + step, total);
+                if (start >= total) break;
+                float curMin = newData[start], curMax = newData[start];
+                for (int i = start + 1; i < end; ++i) {
+                    float v = newData[i];
+                    if (v < curMin) curMin = v;
+                    if (v > curMax) curMax = v;
+                }
+                float yTop    = m_gridBottom - (curMax - ch.yMin) / valRange * m_gridHeight;
+                float yBottom = m_gridBottom - (curMin - ch.yMin) / valRange * m_gridHeight;
+                yTop    = qBound(float(m_gridTop), yTop, float(m_gridBottom));
+                yBottom = qBound(float(m_gridTop), yBottom, float(m_gridBottom));
+                float fx = float(m_gridLeft + m_gridWidth - newPixels + px);
+                out.append(QPointF(fx, yTop));
+                out.append(QPointF(fx, yBottom));
             }
-            float yTop    = m_gridBottom - (curMax - ch.yMin) / valRange * m_gridHeight;
-            float yBottom = m_gridBottom - (curMin - ch.yMin) / valRange * m_gridHeight;
-            yTop    = qBound(static_cast<float>(m_gridTop), yTop, static_cast<float>(m_gridBottom));
-            yBottom = qBound(static_cast<float>(m_gridTop), yBottom, static_cast<float>(m_gridBottom));
-            float fx = static_cast<float>(m_gridLeft + m_gridWidth - newPixels + px);
-            out.append(QPointF(fx, yTop));
-            out.append(QPointF(fx, yBottom));
+        } else {
+            // 点少 → 逐点映射
+            out.reserve(total * 2);
+            for (int i = 0; i < total; ++i) {
+                float frac = float(i) / qMax(1, total - 1);
+                float fx = float(m_gridLeft + m_gridWidth - newPixels) + frac * (newPixels - 1);
+                float y  = m_gridBottom - (newData[i] - ch.yMin) / valRange * m_gridHeight;
+                y = qBound(float(m_gridTop), y, float(m_gridBottom));
+                out.append(QPointF(fx, y));  // 存为单个点
+            }
         }
     }
 
@@ -247,8 +255,16 @@ void OscilloscopeWidget::onRenderTick()
     for (int c = 0; c < m_channelCount; ++c) {
         if (sampledLines[c].isEmpty()) continue;
         painter.setPen(QPen(m_channels[c].color, 1));
-        for (int i = 0; i < sampledLines[c].size(); i += 2)
-            painter.drawLine(sampledLines[c][i], sampledLines[c][i + 1]);
+        // 检测模式：连续两点x相同 → Min-Max垂直线段；否则 → 逐点绘制
+        bool isMinMax = (sampledLines[c].size() >= 2 &&
+            qFuzzyCompare(sampledLines[c][0].x(), sampledLines[c][1].x()));
+        if (isMinMax) {
+            for (int i = 0; i < sampledLines[c].size(); i += 2)
+                painter.drawLine(sampledLines[c][i], sampledLines[c][i + 1]);
+        } else {
+            // 慢速信号：绘制点+连线
+            painter.drawPolyline(sampledLines[c].data(), sampledLines[c].size());
+        }
     }
     painter.end();
 
