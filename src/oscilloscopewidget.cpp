@@ -173,16 +173,20 @@ void OscilloscopeWidget::onRenderTick()
     }
     if (!hasNewData) return;
 
-    // ===== 2. 读取全部数据并全量重绘 =====
-    // 全量重绘对慢速信号(几百点)和高速信号(百万点)都适用,
-    // Min-Max降采样保证了绘制量始终≤网格像素宽度
+    // ===== 2. 只读取 X 轴窗口内对应的数据量 =====
+    // 窗口点数 = 采样率 × X轴时长，不随窗口大小改变
+    size_t windowPoints = static_cast<size_t>(m_sampleRate * m_xRange);
+    if (windowPoints < 2) windowPoints = 2;
     QVector<float> rawData;
     QVector<QVector<QPointF>> allLines(m_channelCount);
 
     for (int c = 0; c < m_channelCount; ++c) {
         if (!m_channels[c].visible) continue;
-        rawData = m_buffers[c]->toVector();
-        if (rawData.size() < 2) continue;
+        size_t avail = m_buffers[c]->size();
+        size_t count = qMin(windowPoints, avail);
+        if (count < 2) continue;
+        rawData.resize(static_cast<int>(count));
+        m_buffers[c]->readLatest(rawData.data(), count);
 
         QVector<QPointF> &out = allLines[c];
         const Channel &ch = m_channels[c];
