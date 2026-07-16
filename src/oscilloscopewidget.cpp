@@ -4,6 +4,7 @@
 #include <QResizeEvent>
 #include <QtMath>
 #include <algorithm>
+#include <limits>
 
 static const QColor GRID_COLOR(40, 40, 40), GRID_MAJOR(60, 60, 60);
 static const QColor BG_COLOR(10, 10, 12), TEXT_COLOR(180, 180, 180);
@@ -173,8 +174,7 @@ void OscilloscopeWidget::onRenderTick()
     }
     if (!hasNewData) return;
 
-    // ===== 2. 只读取 X 轴窗口内对应的数据量 =====
-    // 窗口点数 = 采样率 × X轴时长，不随窗口大小改变
+    // ===== 2. 读取 X 轴窗口内对应的数据 =====
     size_t windowPoints = static_cast<size_t>(m_sampleRate * m_xRange);
     if (windowPoints < 2) windowPoints = 2;
     QVector<float> rawData;
@@ -188,29 +188,34 @@ void OscilloscopeWidget::onRenderTick()
         rawData.resize(static_cast<int>(count));
         m_buffers[c]->readLatest(rawData.data(), count);
 
-        QVector<QPointF> &out = allLines[c];
         const Channel &ch = m_channels[c];
         float valRange = ch.yMax - ch.yMin;
         if (qFuzzyIsNull(valRange)) valRange = 1.0f;
-
         int total = rawData.size();
-        out.reserve(m_gridWidth * 2);
 
-        // 将数据均匀映射到全部网格宽度（total和m_gridWidth任意大小关系都正确）
+        // ===== 每像素列的 Min/Max 初始化 =====
+        const float FMAX = std::numeric_limits<float>::max();
+        QVector<float> pxMin(m_gridWidth,  FMAX);
+        QVector<float> pxMax(m_gridWidth, -FMAX);
+
+        // ===== 每个数据点映射到像素列，更新该列的 min/max =====
+        for (int i = 0; i < total; ++i) {
+            float tAgo = float(total - 1 - i) / m_sampleRate; // 该点距现在多少秒
+            int px = m_gridWidth - 1 - int(tAgo * m_gridWidth / m_xRange);
+            if (px < 0) break;          // 超出窗口的旧数据，后续更旧，全跳过
+            if (px >= m_gridWidth) continue;  // 安全兜底
+            float v = rawData[i];
+            if (v < pxMin[px]) pxMin[px] = v;
+            if (v > pxMax[px]) pxMax[px] = v;
+        }
+
+        // ===== 生成绘制点对 =====
+        QVector<QPointF> &out = allLines[c];
+        out.reserve(m_gridWidth * 2);
         for (int px = 0; px < m_gridWidth; ++px) {
-            int start = static_cast<int>((static_cast<qint64>(px) * total) / m_gridWidth);
-            int end   = static_cast<int>((static_cast<qint64>(px + 1) * total) / m_gridWidth);
-            if (end <= start) end = start + 1;
-            if (start >= total) break;
-            end = qMin(end, total);
-            float curMin = rawData[start], curMax = rawData[start];
-            for (int i = start + 1; i < end; ++i) {
-                float v = rawData[i];
-                if (v < curMin) curMin = v;
-                if (v > curMax) curMax = v;
-            }
-            float yTop    = m_gridBottom - (curMax - ch.yMin) / valRange * m_gridHeight;
-            float yBottom = m_gridBottom - (curMin - ch.yMin) / valRange * m_gridHeight;
+            if (pxMin[px] == FMAX) continue; // 该像素无数据
+            float yTop    = m_gridBottom - (pxMax[px] - ch.yMin) / valRange * m_gridHeight;
+            float yBottom = m_gridBottom - (pxMin[px] - ch.yMin) / valRange * m_gridHeight;
             yTop    = qBound(float(m_gridTop), yTop, float(m_gridBottom));
             yBottom = qBound(float(m_gridTop), yBottom, float(m_gridBottom));
             float fx = float(m_gridLeft + px);
@@ -222,8 +227,6 @@ void OscilloscopeWidget::onRenderTick()
     // ===== 3. 绘制到离屏缓冲 =====
     QPainter painter(&m_buffer);
     painter.setRenderHint(QPainter::Antialiasing, false);
-
-    // 只擦除网格区域
     painter.fillRect(m_gridLeft, m_gridTop, m_gridWidth, m_gridHeight, BG_COLOR);
     painter.drawPixmap(0, 0, m_gridCache);
 
