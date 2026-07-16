@@ -4,11 +4,10 @@
 #include <QMainWindow>
 #include <QLabel>
 #include <QComboBox>
-#include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QPushButton>
-#include <QCheckBox>
 #include "oscilloscopewidget.h"
-#include "demogenerator.h"
+#include "tempsimulator.h"
 
 class MainWindow : public QMainWindow
 {
@@ -19,30 +18,24 @@ public:
 
 private slots:
     void onStartStop();
-    void onTimeBaseChanged(int idx);
-    void onRenderIntervalChanged(int idx);
-    void onWaveTypeCH1(int); void onWaveTypeCH2(int);
-    void onFreqCH1(double);  void onFreqCH2(double);
-    void onAmpCH1(double);   void onAmpCH2(double);
-    void onYRangeCH1(double); void onYRangeCH2(double);
-    void onFpsUpdated(float fps);
+    void onTimeWindowChanged(int idx);
+    void onTempRangeChanged();
+    void onBaseTempChanged(double v);
+    void onIntervalChanged(int idx);
 
 private:
     void setupUI();
-    void applyGenConfig(int ch);
 
     OscilloscopeWidget *m_widget;
-    DemoGenerator      *m_gen;
+    TempSimulator      *m_sim;
+    QLabel             *m_labelCurrentTemp;
 
-    QPushButton   *m_btnStartStop;
-    QComboBox     *m_comboTimeBase;
-    QComboBox     *m_comboRenderInterval;
-    QComboBox     *m_comboWaveCH1, *m_comboWaveCH2;
-    QDoubleSpinBox *m_spinFreqCH1, *m_spinFreqCH2;
-    QDoubleSpinBox *m_spinAmpCH1,  *m_spinAmpCH2;
-    QDoubleSpinBox *m_spinYRangeCH1, *m_spinYRangeCH2;  // ±范围
-    QCheckBox     *m_checkCH1, *m_checkCH2;
-    QLabel        *m_labelFPS;
+    QPushButton *m_btnStartStop;
+    QComboBox   *m_comboTimeWindow;   // 时间窗口
+    QComboBox   *m_comboInterval;     // 采样间隔
+    QDoubleSpinBox *m_spinBaseTemp;
+    QDoubleSpinBox *m_spinTempMin;
+    QDoubleSpinBox *m_spinTempMax;
 
     bool m_running = false;
 };

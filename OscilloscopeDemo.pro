@@ -1,5 +1,5 @@
 # ============================================
-# OscilloscopeDemo — 双通道工业级实时曲线
+# 温度采集显示器
 # ============================================
 # 支持 Qt5 和 Qt6
 # 构建: qmake && make (或 mingw32-make)
@@ -22,15 +22,13 @@ INCLUDEPATH += $$PWD/include
 # --- 源文件 ---
 SOURCES += \
     src/main.cpp \
-    src/waveformgenerator.cpp \
-    src/demogenerator.cpp \
+    src/tempsimulator.cpp \
     src/oscilloscopewidget.cpp \
     src/mainwindow.cpp
 
 HEADERS += \
     include/ringbuffer.h \
-    include/waveformgenerator.h \
-    include/demogenerator.h \
+    include/tempsimulator.h \
     include/oscilloscopewidget.h \
     include/mainwindow.h
 
