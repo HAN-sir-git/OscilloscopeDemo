@@ -194,12 +194,15 @@ void OscilloscopeWidget::onRenderTick()
         if (qFuzzyIsNull(valRange)) valRange = 1.0f;
 
         int total = rawData.size();
-        int step = qMax(1, total / m_gridWidth);
         out.reserve(m_gridWidth * 2);
 
+        // 将数据均匀映射到全部网格宽度（total和m_gridWidth任意大小关系都正确）
         for (int px = 0; px < m_gridWidth; ++px) {
-            int start = px * step, end = qMin(start + step, total);
+            int start = static_cast<int>((static_cast<qint64>(px) * total) / m_gridWidth);
+            int end   = static_cast<int>((static_cast<qint64>(px + 1) * total) / m_gridWidth);
+            if (end <= start) end = start + 1;
             if (start >= total) break;
+            end = qMin(end, total);
             float curMin = rawData[start], curMax = rawData[start];
             for (int i = start + 1; i < end; ++i) {
                 float v = rawData[i];
