@@ -161,114 +161,74 @@ void OscilloscopeWidget::onRenderTick()
 {
     if (!m_running || m_gridWidth <= 0) return;
 
-    // ===== 1. 计算各通道新数据量 =====
-    size_t maxNewCount = 0;
-    size_t newCounts[MAX_CHANNELS] = {};
-
+    // ===== 1. 检查各通道是否有新数据 =====
+    bool hasNewData = false;
     for (int c = 0; c < m_channelCount; ++c) {
         if (!m_channels[c].visible) continue;
         size_t curPos = m_buffers[c]->writePosition();
-        if (m_firstFrame) {
-            // 首帧：显示缓冲区中已有的全部数据（但有上限）
-            newCounts[c] = qMin(m_buffers[c]->size(), MAX_NEW_PER_FRAME);
-            m_lastWritePos[c] = curPos;
-        } else if (curPos > m_lastWritePos[c]) {
-            newCounts[c] = curPos - m_lastWritePos[c];
+        if (m_firstFrame || curPos > m_lastWritePos[c]) {
+            hasNewData = true;
             m_lastWritePos[c] = curPos;
         }
-        maxNewCount = qMax(maxNewCount, newCounts[c]);
     }
+    if (!hasNewData) return;
 
-    if (maxNewCount < 1) return;
-
-    // ===== 2. 按时间比例计算新数据占用的像素宽度 =====
-    float pointsPerWindow = m_sampleRate * m_xRange;
-    if (pointsPerWindow < 1.0f) pointsPerWindow = 1.0f;
-
-    int newPixels = static_cast<int>(m_gridWidth * maxNewCount / pointsPerWindow);
-    newPixels = qBound(1, newPixels, m_gridWidth);
-
-    // ===== 3. 读取新数据并降采样/点对点绘制 =====
-    QVector<float> newData;
-    QVector<QVector<QPointF>> sampledLines(m_channelCount);
+    // ===== 2. 读取全部数据并全量重绘 =====
+    // 全量重绘对慢速信号(几百点)和高速信号(百万点)都适用,
+    // Min-Max降采样保证了绘制量始终≤网格像素宽度
+    QVector<float> rawData;
+    QVector<QVector<QPointF>> allLines(m_channelCount);
 
     for (int c = 0; c < m_channelCount; ++c) {
-        if (newCounts[c] < 1) continue;
-        newData.resize(static_cast<int>(newCounts[c]));
-        m_buffers[c]->readLatest(newData.data(), newCounts[c]);
+        if (!m_channels[c].visible) continue;
+        rawData = m_buffers[c]->toVector();
+        if (rawData.size() < 2) continue;
 
-        QVector<QPointF> &out = sampledLines[c];
-        int total = newData.size();
+        QVector<QPointF> &out = allLines[c];
         const Channel &ch = m_channels[c];
         float valRange = ch.yMax - ch.yMin;
         if (qFuzzyIsNull(valRange)) valRange = 1.0f;
 
-        // 数据点多于像素 → Min-Max降采样；否则 → 逐点绘制
-        if (total > newPixels) {
-            // Min-Max 降采样
-            int step = qMax(1, total / newPixels);
-            out.reserve(newPixels * 2);
-            for (int px = 0; px < newPixels; ++px) {
-                int start = px * step, end = qMin(start + step, total);
-                if (start >= total) break;
-                float curMin = newData[start], curMax = newData[start];
-                for (int i = start + 1; i < end; ++i) {
-                    float v = newData[i];
-                    if (v < curMin) curMin = v;
-                    if (v > curMax) curMax = v;
-                }
-                float yTop    = m_gridBottom - (curMax - ch.yMin) / valRange * m_gridHeight;
-                float yBottom = m_gridBottom - (curMin - ch.yMin) / valRange * m_gridHeight;
-                yTop    = qBound(float(m_gridTop), yTop, float(m_gridBottom));
-                yBottom = qBound(float(m_gridTop), yBottom, float(m_gridBottom));
-                float fx = float(m_gridLeft + m_gridWidth - newPixels + px);
-                out.append(QPointF(fx, yTop));
-                out.append(QPointF(fx, yBottom));
+        int total = rawData.size();
+        int step = qMax(1, total / m_gridWidth);
+        out.reserve(m_gridWidth * 2);
+
+        for (int px = 0; px < m_gridWidth; ++px) {
+            int start = px * step, end = qMin(start + step, total);
+            if (start >= total) break;
+            float curMin = rawData[start], curMax = rawData[start];
+            for (int i = start + 1; i < end; ++i) {
+                float v = rawData[i];
+                if (v < curMin) curMin = v;
+                if (v > curMax) curMax = v;
             }
-        } else {
-            // 点少 → 逐点映射
-            out.reserve(total * 2);
-            for (int i = 0; i < total; ++i) {
-                float frac = float(i) / qMax(1, total - 1);
-                float fx = float(m_gridLeft + m_gridWidth - newPixels) + frac * (newPixels - 1);
-                float y  = m_gridBottom - (newData[i] - ch.yMin) / valRange * m_gridHeight;
-                y = qBound(float(m_gridTop), y, float(m_gridBottom));
-                out.append(QPointF(fx, y));  // 存为单个点
-            }
+            float yTop    = m_gridBottom - (curMax - ch.yMin) / valRange * m_gridHeight;
+            float yBottom = m_gridBottom - (curMin - ch.yMin) / valRange * m_gridHeight;
+            yTop    = qBound(float(m_gridTop), yTop, float(m_gridBottom));
+            yBottom = qBound(float(m_gridTop), yBottom, float(m_gridBottom));
+            float fx = float(m_gridLeft + px);
+            out.append(QPointF(fx, yTop));
+            out.append(QPointF(fx, yBottom));
         }
     }
 
-    if (newPixels <= 0) return;
-
-    // ===== 4. 滚动 + 局部绘制 =====
-    m_buffer.scroll(-newPixels, 0, m_gridLeft, m_gridTop, m_gridWidth, m_gridHeight);
-
-    QRect dirtyRect(m_gridRight - newPixels, m_gridTop, newPixels, m_gridHeight);
-
+    // ===== 3. 绘制到离屏缓冲 =====
     QPainter painter(&m_buffer);
-    painter.setClipRect(dirtyRect);
     painter.setRenderHint(QPainter::Antialiasing, false);
 
-    painter.fillRect(dirtyRect, BG_COLOR);
-    painter.drawPixmap(dirtyRect, m_gridCache, dirtyRect);
+    // 只擦除网格区域
+    painter.fillRect(m_gridLeft, m_gridTop, m_gridWidth, m_gridHeight, BG_COLOR);
+    painter.drawPixmap(0, 0, m_gridCache);
 
     for (int c = 0; c < m_channelCount; ++c) {
-        if (sampledLines[c].isEmpty()) continue;
+        if (allLines[c].isEmpty()) continue;
         painter.setPen(QPen(m_channels[c].color, 1));
-        // 检测模式：连续两点x相同 → Min-Max垂直线段；否则 → 逐点绘制
-        bool isMinMax = (sampledLines[c].size() >= 2 &&
-            qFuzzyCompare(sampledLines[c][0].x(), sampledLines[c][1].x()));
-        if (isMinMax) {
-            for (int i = 0; i < sampledLines[c].size(); i += 2)
-                painter.drawLine(sampledLines[c][i], sampledLines[c][i + 1]);
-        } else {
-            // 慢速信号：绘制点+连线
-            painter.drawPolyline(sampledLines[c].data(), sampledLines[c].size());
-        }
+        for (int i = 0; i < allLines[c].size(); i += 2)
+            painter.drawLine(allLines[c][i], allLines[c][i + 1]);
     }
     painter.end();
 
-    update(dirtyRect);
+    update();
     m_firstFrame = false;
 }
 
