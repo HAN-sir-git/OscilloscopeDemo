@@ -1,0 +1,20 @@
+# 构建中间文件
+build/
+*.o
+*.obj
+moc_*.cpp
+moc_*.o
+moc_predefs.h
+Makefile
+.qmake.stash
+
+# 可执行文件
+*.exe
+
+# IDE 配置
+*.pro.user
+.qtc_clangd/
+
+# 临时文件
+*~
+*.swp
