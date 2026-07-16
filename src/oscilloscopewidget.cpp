@@ -323,12 +323,12 @@ void OscilloscopeWidget::rebuildGridCache()
         }
     }
 
-    // X 轴标签（时间）
+    // X 轴标签（时间）- 右侧=现在, 左侧=xRange秒前
     float totalT = m_secondsPerDiv * HORZ_DIVS;
     for (int i = 0; i <= HORZ_DIVS; ++i) {
         if (i % (HORZ_DIVS / 5) != 0) continue;
         int x = m_gridLeft + static_cast<int>(i * pxH);
-        float t = static_cast<float>(i) / HORZ_DIVS * totalT;
+        float t = totalT - static_cast<float>(i) / HORZ_DIVS * totalT;  // 右=0, 左=totalT
         QString label;
         if (t < 0.001f)       label = QString::number(t * 1e6f, 'f', 0) + "us";
         else if (t < 1.0f)    label = QString::number(t * 1e3f, 'f', 1) + "ms";
